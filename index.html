@@ -50,6 +50,11 @@ input::placeholder,textarea::placeholder{color:var(--dim)}
 .picker button[aria-pressed="true"]{border-color:var(--gold);background:var(--card2)}
 .picker b{display:block;font-family:var(--f-display);font-size:17px}
 .picker span{font-size:11px;color:var(--muted)}
+.picker button{position:relative}
+.hoje{display:block;font-style:normal;font-size:10px;font-weight:700;color:var(--gold);margin-bottom:2px}
+.plano{background:var(--green);color:#DDF2E6;border-radius:14px;padding:10px 12px;font-size:13px;display:flex;flex-direction:column;gap:2px}
+.plano .muted{color:#BFE3CC}
+.vazio{margin:0;font-size:12px;color:var(--dim);font-style:italic}
 .group{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:6px 2px -4px}
 .ex{background:var(--card);border-radius:16px;padding:12px;display:flex;flex-direction:column;gap:10px}
 .ex.on{background:var(--card2)}
@@ -163,11 +168,11 @@ const CAL_OPTS=[["A","🐆 A","treino A"],["B","🐆 B","treino B"],["C","🐆 C
 const CAL_EMOJI=Object.fromEntries(CAL_OPTS.map(o=>[o[0],o[1]]));
 const KEY="treinos-dianne-v1";
 let S;
-function fresh(){return{cfg:null,data:null,sessions:[],queue:[],cal:{},current:null,lastSync:null}}
+function fresh(){return{cfg:null,data:null,sessions:[],queue:[],cal:{},calMan:{},current:null,lastSync:null}}
 function load(){try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(KEY))||{})}catch(e){S=fresh()}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 load();
-let tab="treino",pick=S.current?S.current.treino:"A",selDay=null,syncing=false,syncMsg="",openVid=null;
+let tab="treino",pick=S.current?S.current.treino:null,picked=!!S.current,selDay=null,syncing=false,syncMsg="",openVid=null;
 const $=s=>document.querySelector(s);
 const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
@@ -196,6 +201,7 @@ async function sync(manual){
     const d=await api("GET");S.data=d;S.lastSync=Date.now();
     S.sessions=S.sessions.filter(s=>S.queue.some(q=>q.id===s.id));
     for(const k of Object.keys(S.cal))if(!S.queue.some(q=>q.type==="cal"&&q.date===k))delete S.cal[k];
+    S.calMan=S.calMan||{};for(const k of Object.keys(S.calMan))if(!S.queue.some(q=>q.type==="cal"&&q.date===k))delete S.calMan[k];
     syncMsg="☁️ sincronizado";save();if(manual)toast("Tudo certo com a planilha ☁️");
   }catch(e){syncMsg="⚠️ "+e.message;if(manual)toast("Não deu pra falar com a planilha: "+e.message)}
   syncing=false;render();
@@ -252,6 +258,19 @@ function viewSetup(){
   <div id="setup-err" class="warn" hidden></div><button class="btn" type="submit">Conectar ☁️</button></form></div>`;
 }
 
+/* ---------- plano da prof ---------- */
+function fmtBr(d){const[y,m,dd]=d.split("-");return dd+"/"+m}
+function planoAgora(){const TR=T(),hoje=today();let atual=null,prox=null;
+  for(const[k,t]of Object.entries(TR))for(const p of(t.plano||[])){if(!p.ini)continue;
+    if(p.ini<=hoje&&hoje<=p.fim){if(!atual||p.ini<atual.p.ini)atual={k,t,p}}
+    else if(p.ini>hoje&&p.livre){if(!prox||p.ini<prox.p.ini)prox={k,t,p}}}
+  return{atual,prox}}
+function planoHTML(){const{atual,prox}=planoAgora();if(!atual&&!prox)return"";
+  let h=`<div class="plano">📅 <b>Plano da prof</b>`;
+  if(atual)h+=`<div>Agora: ${atual.t.emoji} <b>${esc(atual.t.nome)}</b> <span class="muted">(${esc(atual.p.rotulo)})</span></div>`;
+  if(prox)h+=`<div class="muted">Depois: ${prox.t.emoji} ${esc(prox.t.nome)} a partir de ${fmtBr(prox.p.ini)}</div>`;
+  return h+`</div>`}
+
 /* ---------- treino ---------- */
 function headHTML(){
   const C=CICLO(),done=allSessions().filter(s=>s.ciclo===C.nome&&["A","B","C"].includes(s.treino)).length;
@@ -263,9 +282,10 @@ function viewTreino(){
   if(!S.data)return headHTML()+`<div class="card"><h3>Carregando seus treinos…</h3><div class="muted small">Na primeira vez precisa de internet. Depois funciona offline.</div></div>`;
   const c=S.current,TR=T();
   if(!c){
-    if(!TR[pick])pick=Object.keys(TR)[0];
-    const tr=TR[pick];
-    return headHTML()+`<div class="picker" role="group" aria-label="Escolher treino">${Object.entries(TR).map(([k,t])=>`<button type="button" data-pick="${k}" aria-pressed="${k===pick}"><b>${t.emoji} ${k}</b><span>${esc(t.sub)}</span></button>`).join("")}</div>
+    const pa=planoAgora();
+    if(!picked||!TR[pick])pick=(pa.atual&&pa.atual.k)||(pa.prox&&pa.prox.k)||Object.keys(TR)[0];
+    const tr=TR[pick],hojeK=pa.atual&&pa.atual.k;
+    return headHTML()+planoHTML()+`<div class="picker" role="group" aria-label="Escolher treino">${Object.entries(TR).map(([k,t])=>`<button type="button" data-pick="${k}" aria-pressed="${k===pick}">${k===hojeK?'<i class="hoje">📅 agora</i>':""}<b>${t.emoji} ${k}</b><span>${esc(t.sub)}</span></button>`).join("")}</div>
     <div class="card"><div class="head"><h2>${tr.emoji} ${tr.nome}</h2><span class="chip c-dark">${esc(tr.carga)}</span></div>
     ${tr.ex.map(e=>`<div class="small">${e.star?"⭐ ":""}${esc(e.n)} <span class="dim">${e.s?`${e.s} × ${esc(e.r)}`:e.g==="fim"?"pra finalizar":"séries a definir"}</span>${(e.midias||[]).length?" 🎥":""}</div>`).join("")}
     <button class="btn" type="button" id="go">Começar ${tr.nome} 💪</button></div>`;
@@ -285,7 +305,7 @@ function viewTreino(){
     if(on){
       html+=`<div class="tags">${legendTags(e.m)}</div>`+playerHTML(e,i);
       if(!e.s&&e.g!=="fim")html+=`<div class="warn">📝 A prof ainda não preencheu séries/reps desse exercício. Usei 3 × 10 de exemplo.</div>`;
-      html+=`<label class="kg"><span class="muted small">${tr.un==="kg"?"🏋️ carga (kg)":"🧣 "+esc(tr.un)}</span><input id="kg-${i}" data-kg="${i}" ${tr.un==="kg"?'inputmode="decimal"':""} placeholder="${tr.un==="kg"?"ex.: 25":"ex.: verde"}" value="${esc(st.kg)}"></label>`;
+      html+=`<label class="kg"><span class="muted small">${tr.un==="kg"?"🏋️ carga (kg)":"🧣 "+esc(tr.un)}</span><input id="kg-${i}" data-kg="${i}" placeholder="${tr.un==="kg"?"ex.: 4 ou elástico verde":"ex.: verde"}" value="${esc(st.kg)}"></label>`;
       const next=st.done.indexOf(false);
       st.reps.forEach((r,k)=>{
         const lab=`${k+1}ª série`,u=e.iso?"s":"reps";
@@ -353,6 +373,7 @@ $("#t-skip").onclick=stopTimer;
 function calMerged(){const srv=(S.data&&S.data.cal)||{},out={};
   for(const[k,v]of Object.entries(srv))out[k]=v.slice();
   for(const[k,v]of Object.entries(S.cal))out[k]=[...new Set([...(out[k]||[]),...v.map(c=>CAL_EMOJI[c]||c)])];
+  for(const[k,c]of Object.entries(S.calMan||{})){if(c==="limpar")delete out[k];else out[k]=[CAL_EMOJI[c]||c]}
   return out}
 function viewRotina(){
   const C=CICLO(),cal=calMerged(),now=new Date();
@@ -378,7 +399,8 @@ function viewRotina(){
   }
   h+=`</div>`;
   if(selDay){const[y,m,d]=selDay.split("-"),has=(cal[selDay]||[]).length;
-    h+=`<div class="card"><h3>${d}/${m} · o que rolou?</h3>${has?`<div class="muted small">Esse dia já está marcado na planilha. Pra trocar, muda direto lá.</div>`:`<div class="opts">${CAL_OPTS.map(([code,em,t])=>`<button type="button" data-calopt="${code}">${em} ${t}</button>`).join("")}</div>`}</div>`}
+    const atual=(cal[selDay]||[])[0]||"";
+    h+=`<div class="card"><h3>${d}/${m} · o que rolou?</h3>${atual?`<div class="muted small">Marcado agora: <b>${esc(atual)}</b>. Toque em outra opção pra trocar.</div>`:""}<div class="opts">${CAL_OPTS.map(([code,em,t])=>`<button type="button" data-calopt="${code}" aria-pressed="${atual.replace(/\s/g,"")===em.replace(/\s/g,"")}">${em} ${t}</button>`).join("")}${atual?`<button type="button" data-calopt="limpar">✖️ limpar dia</button>`:""}</div><div class="dim small">A planilha guarda 1 atividade por dia.</div></div>`}
   h+=`<div class="card"><h3>legendas da prof</h3><div class="legend">${Object.entries(LEG).filter(([e])=>e!=="⌛").map(([e,t])=>`<div>${e} ${t}</div>`).join("")}</div></div>`;
   return h;
 }
@@ -413,7 +435,7 @@ function viewPedidos(){
   const srv=(S.data&&S.data.pedidos)||{add:[],rem:[]};
   const box=(key,em,t)=>{const pend=S.queue.filter(q=>q.type==="pedido"&&q.lista===key);
     const items=srv[key].map(p=>`<li><span>${esc(p)}</span><span class="small dim">na planilha</span></li>`).concat(pend.map(p=>`<li><span>${esc(p.texto)}</span><span class="small dim">⏳ enviando</span></li>`));
-    return`<div class="card"><h3>${em} ${t}</h3><ul class="list">${items.join("")||`<li class="dim small">nenhum ainda</li>`}</ul>
+    return`<div class="card"><h3>${em} ${t}</h3><ul class="list">${items.join("")||`<p class="vazio">nenhum ainda</p>`}</ul>
    <form class="add" data-form="${key}"><input id="in-${key}" placeholder="${key==="add"?"ex.: hip thrust":"ex.: abdominal canivete"}" aria-label="${t}"><button class="btn" type="submit">+</button></form></div>`};
   return`<h1>🥹 pedidos pra prof</h1><div class="muted small">O que você colocar aqui vai pro campo "PEDIDOS" da planilha dela.</div>`+box("add","🥹","pfvr coloca esses")+box("rem","🤬","tira esses")+
   `<div class="card"><h3>⚙️ conexão</h3><div class="small muted">${S.lastSync?"Última sincronização: "+new Date(S.lastSync).toLocaleString("pt-BR"):"Ainda não sincronizou"}</div><button class="btn alt" type="button" data-sync="1">🔄 sincronizar agora</button><button class="btn alt" type="button" id="reconf">trocar link/senha da planilha</button></div>`;
@@ -433,7 +455,7 @@ $("#app").addEventListener("click",e=>{
   const t=e.target.closest("button");if(!t)return;const c=S.current;
   if(t.dataset.sync)sync(true);
   else if(t.id==="reconf"){S.cfg=null;save();render()}
-  else if(t.dataset.pick){pick=t.dataset.pick;render()}
+  else if(t.dataset.pick){pick=t.dataset.pick;picked=true;render()}
   else if(t.id==="go"){startSession(pick);render()}
   else if(t.dataset.open!=null){c.idx=+t.dataset.open;openVid=null;save();render();goEx(c.idx)}
   else if(t.dataset.vid){const[i,k]=t.dataset.vid.split(".").map(Number);openVid=openVid&&openVid.i===i&&openVid.k===k?null:{i,k};render()}
@@ -447,7 +469,7 @@ $("#app").addEventListener("click",e=>{
   else if(t.id==="cancel")$("#cancel-ask").hidden=false;
   else if(t.id==="cancel-yes"){S.current=null;save();stopTimer();render()}
   else if(t.dataset.day){selDay=t.dataset.day===selDay?null:t.dataset.day;render()}
-  else if(t.dataset.calopt){const code=t.dataset.calopt;S.cal[selDay]=[code];enqueue({type:"cal",date:selDay,code});selDay=null;toast("Marcado na rotina ✅");render()}
+  else if(t.dataset.calopt){const code=t.dataset.calopt;S.calMan=S.calMan||{};S.calMan[selDay]=code;delete S.cal[selDay];S.queue=S.queue.filter(q=>!(q.type==="cal"&&q.date===selDay));enqueue({type:"cal",date:selDay,code,trocar:true});selDay=null;toast(code==="limpar"?"Dia limpo ✅":"Marcado na rotina ✅");render()}
 });
 $("#app").addEventListener("input",e=>{const c=S.current;if(e.target.dataset.kg!=null&&c){c.ex[+e.target.dataset.kg].kg=e.target.value;save()}else if(e.target.id==="obs"&&c){c.obs=e.target.value;save()}});
 $("#app").addEventListener("submit",async e=>{e.preventDefault();
